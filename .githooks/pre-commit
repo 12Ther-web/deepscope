@@ -1,0 +1,18 @@
+#!/bin/sh
+# Refuse to commit anything that looks like a real API key.
+#
+# Motivation: the key belongs in an untracked dotenv file, not in a template
+# that is committed. The template keeps empty assignments (KEY=), which do not
+# match these patterns.
+#
+# Enable with:  git config core.hooksPath .githooks
+
+staged=$(git diff --cached -U0 --diff-filter=ACM)
+
+if printf '%s' "$staged" | grep -qE '^\+.*(sk-[A-Za-z0-9_-]{16,}|(DEEPSEEK|DASHSCOPE|OPENAI)_API_KEY=[^[:space:]]+)'; then
+    echo "pre-commit: refusing to commit something that looks like an API key." >&2
+    echo "pre-commit: keep the value in an untracked dotenv file; commit only empty assignments." >&2
+    exit 1
+fi
+
+exit 0
