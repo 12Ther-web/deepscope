@@ -1,4 +1,4 @@
-"""Command-line entry point for deepscope (M0 skeleton)."""
+"""Command-line entry point for deepscope."""
 
 from __future__ import annotations
 
@@ -35,6 +35,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("question", nargs="?", help="the research question to investigate")
     parser.add_argument(
+        "--model",
+        default=None,
+        help="model id to use, e.g. deepseek/deepseek-chat (overrides DEFAULT_MODEL)",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="also write the Markdown report to this path",
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version=f"deepscope {__version__}",
@@ -52,10 +62,40 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 2
 
-    # M0: only the interface exists. The pipeline (planner -> researcher ->
-    # synthesizer -> verifier) lands in v0.1.
-    print("[deepscope] pipeline not wired up yet (v0.1 milestone)")
-    print(f"[deepscope] question: {args.question}")
+    # Imported lazily so --help and --version stay fast and dependency-free.
+    from deepscope.config import Settings
+    from deepscope.pipeline import MissingCredentialError, run
+
+    settings = Settings.from_env()
+    try:
+        output = run(args.question, settings=settings, model_id=args.model)
+    except MissingCredentialError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        print("Hint: put the key in the dotenv file next to pyproject.toml.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:  # pragma: no cover - interactive
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+    print(output.report.markdown)
+
+    if args.out:
+        from pathlib import Path
+
+        Path(args.out).write_text(output.report.markdown + "\n", encoding="utf-8")
+
+    summary = [
+        "",
+        "---",
+        f"run:       {output.run_id}",
+        f"artifacts: {output.run_dir}",
+        f"sources:   {output.evidence_count} read, "
+        f"{len(output.report.citations_used)} cited, "
+        f"{len(output.report.removed_citations)} dangling citations removed",
+        f"cost:      {output.cost_cny:.4f} CNY",
+        f"latency:   {output.latency_s:.1f}s",
+    ]
+    print("\n".join(summary), file=sys.stderr)
     return 0
 
 
