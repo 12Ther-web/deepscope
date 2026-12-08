@@ -3,8 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from deepscope import __version__
+
+
+def _force_utf8_console() -> None:
+    """Make stdout/stderr survive emoji and non-ASCII report text.
+
+    A Windows console defaults to a legacy code page (GBK on Chinese systems),
+    which raises UnicodeEncodeError on characters like emoji. Reports and search
+    snippets contain plenty of those, so reconfigure to UTF-8 with replacement
+    rather than letting a finished report die on its last print.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):  # pragma: no cover - non-reconfigurable
+            pass
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI. Returns a process exit code."""
+    _force_utf8_console()
     parser = build_parser()
     args = parser.parse_args(argv)
 
