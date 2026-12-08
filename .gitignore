@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.env
+.env.*
+!.env.example
+runs/
+data/cache/
+reports/
+.streamlit/secrets.toml
+.DS_Store
+Thumbs.db
