@@ -2,61 +2,93 @@
 
 Deep research agent with citation verification, built on [smolagents](https://github.com/huggingface/smolagents).
 
-> **Status: M0 scaffold.** The interface and repo hygiene exist; the pipeline lands in v0.1.
-> See [`HANDOFF.md`](../HANDOFF.md) for the full plan and milestones.
+Give it a technical question and it returns a Markdown report where **every factual claim
+carries a numbered citation to a page it actually fetched**, and citations that do not
+resolve are removed rather than printed.
 
-## What it will do
+## Status
+
+| Stage | State |
+|---|---|
+| End-to-end run (plan → research → synthesize) | working, `v0.1` |
+| Evidence store, SSRF guard, cost accounting, trace | working |
+| Verifier (claim-by-claim source check) | not yet |
+| Evaluation harness (20 questions, baseline vs pipeline) | not yet |
+| Streamlit UI | not yet |
+
+## What it does
 
 ```
-question → Planner splits sub-questions → Researcher retrieves and reads
-        → EvidenceStore pools numbered sources → Synthesizer writes with [n] citations
-        → Verifier checks each claim against its source → HITL approval → final report
+question
+  → Planner      splits it into ≤5 sub-questions, each with search queries (JSON, validated)
+  → Researcher    one ToolCallingAgent per sub-question, reads pages with fetch_url
+  → EvidenceStore dedupes by normalised URL, grades the source, assigns [1]..[n]
+  → Synthesizer   writes the report, allowed to cite only existing ids
+  → Verifier      (v0.2)
+  → report.md + sources.json + plan.json + trace.jsonl
 ```
 
-The point is not "an LLM writes a report". The point is **every factual claim carries a
-citation that a mechanical check can confirm or refute**, and the eval harness measures
-whether that actually holds versus a naive baseline.
+## A real run
 
-## Architecture
+Measured on 2026-12-08, DeepSeek-chat, one machine, no retries:
 
-```mermaid
-flowchart LR
-  Q[Question] --> P[Planner]
-  P --> R[Researcher x N]
-  R --> T[Tools: search / fetch / pdf / arxiv / github]
-  R --> E[(EvidenceStore)]
-  E --> S[Synthesizer]
-  S --> V[Verifier]
-  V --> H{HITL approval}
-  H --> F[Final report]
-  P & R & S & V --> TR[(Trace JSONL)]
-```
+| Question | Sources read | Citations | Dangling removed | Cost (CNY) | Latency |
+|---|---|---|---|---|---|
+| smolagents 和 LangGraph 的核心区别是什么？ | 4 | 4 | 0 | 0.067 | 32.6 s |
+| 2026 年主流的开源 AI Agent 框架有哪些？ | 8 | 8 | 0 | 0.146 | 62.1 s |
+
+All sources in both runs came from pages that were fetched and parsed, not from search
+snippets — the trace records which, per URL.
+
+In the second run the agent surfaced a real contradiction instead of smoothing it over:
+a secondary article claimed every listed framework was MIT/Apache-2.0, while GitHub
+showed `microsoft/autogen` under CC BY 4.0. The report flags the disagreement and marks
+that licence conclusion as insufficiently evidenced.
 
 ## Quickstart
 
 ```bash
 uv sync --group dev
 cp .env.example .env          # then fill in DEEPSEEK_API_KEY
-uv run deepscope "smolagents vs LangGraph"
+uv run deepscope "your question here"
 ```
 
-## Evaluation
+Windows note: run it from PowerShell; the CLI forces UTF-8 so non-ASCII output does not
+crash on a GBK console.
 
-Not yet measured. Target from the plan: 20 questions, baseline (single search + one LLM call)
-vs pipeline, reporting citation support rate, coverage, latency and cost per report.
+Artifacts land in `runs/<run_id>/`:
 
-| Metric | Baseline | deepscope |
-|---|---|---|
-| Citation support | — | — |
-| Coverage | — | — |
-| Cost (CNY/report) | — | — |
-| Latency (s) | — | — |
+```
+report.md     the report
+sources.json  every source, its id and its grade
+plan.json     the sub-questions and queries actually used
+trace.jsonl   one JSON object per event: model calls, tokens, cost, tool results
+```
+
+`trace.jsonl` is the source of truth for the cost and latency numbers above.
+
+## Design decisions worth knowing
+
+- **Only `ToolCallingAgent`, never `CodeAgent`.** The researcher reads untrusted web
+  pages; letting the model execute generated Python on that input is not a trade worth
+  making here.
+- **The budget is checked before each model call**, so a run stops one call early
+  instead of overspending and noticing afterwards.
+- **Unknown models have no price**, and cost estimation raises rather than returning
+  zero — a zero-cost column in an evaluation table would be a lie.
+- **Every redirect hop is re-validated** by the SSRF guard, and response bodies are
+  capped while streaming, not after download.
+- **Fetched text is data, never instructions.** Tool output is wrapped as source material
+  and the synthesizer is told to cite it, not obey it.
 
 ## Safety
 
-- SSRF guard: no loopback, link-local, or private-range URLs.
-- Response bodies capped at 2 MB; extracted text truncated to 6k chars.
-- Fetched web content is treated as **data, never as instructions** (prompt-injection notice).
+- SSRF guard: rejects non-http(s), non-80/443 ports, embedded credentials, and any host
+  resolving to loopback / private / link-local / CGNAT / unique-local / cloud-metadata
+  addresses. Redirect targets are re-checked.
+- Response bodies capped at 2 MB; extracted text truncated to 6000 chars per source.
+- At most 8 sources, 5 sub-questions, 6 agent steps, 2 CNY per run.
+- No credentials in the repository; a pre-commit hook rejects staged API keys.
 
 ## Attribution
 
