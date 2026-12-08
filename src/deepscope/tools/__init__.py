@@ -5,6 +5,7 @@ Each tool declares its schema as class attributes because smolagents validates
 those at class-definition time.
 """
 
+from deepscope.tools.fetch import FetchUrlTool
 from deepscope.tools.search import WebSearchTool
 
-__all__ = ["WebSearchTool"]
+__all__ = ["FetchUrlTool", "WebSearchTool"]
