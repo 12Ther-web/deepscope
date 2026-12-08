@@ -15,3 +15,5 @@ reports/
 .streamlit/secrets.toml
 .DS_Store
 Thumbs.db
+pytest-of-*/
+runs/
