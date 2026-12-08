@@ -31,7 +31,9 @@ def patch_stages(monkeypatch: pytest.MonkeyPatch, *, add_evidence: bool = True) 
     monkeypatch.setattr(pipeline, "make_plan", lambda *a, **k: make_plan())
     monkeypatch.setattr(pipeline, "MeteredLiteLLMModel", lambda *a, **k: object())
 
-    def fake_research(sub_question, *, store, settings, trace, model):
+    def fake_research(sub_question, *, store, settings, trace, model, progress=None):
+        if progress is not None:
+            progress(f"reading for {sub_question.id}")
         if add_evidence:
             store.add("https://a.example/", "A", "body")
         trace.totals.cost_cny += 0.01
@@ -107,6 +109,26 @@ def test_missing_credential_raises(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(pipeline, "has_api_key", lambda model_id: False)
     with pytest.raises(pipeline.MissingCredentialError):
         pipeline.run("q?", settings=Settings(runs_dir=tmp_path))
+
+
+def test_progress_is_reported_during_the_run(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patch_stages(monkeypatch)
+    lines: list[str] = []
+
+    pipeline.run("q?", settings=Settings(runs_dir=tmp_path), progress=lines.append)
+
+    joined = "\n".join(lines)
+    assert "planning with" in joined
+    assert "[1/2]" in joined and "[2/2]" in joined
+    assert "writing the report" in joined
+    assert "wrote" in joined
+
+
+def test_progress_is_optional(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    patch_stages(monkeypatch)
+    pipeline.run("q?", settings=Settings(runs_dir=tmp_path), progress=None)
 
 
 def test_no_evidence_still_produces_a_report(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

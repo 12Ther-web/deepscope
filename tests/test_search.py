@@ -97,3 +97,26 @@ def test_unsafe_hits_are_filtered_before_the_agent_sees_them() -> None:
     output = tool.forward("anything")
     assert "127.0.0.1" not in output
     assert [h["url"] for h in collected[0]] == ["https://8.8.8.8/"]
+
+
+def test_search_failure_is_reported_to_the_error_sink() -> None:
+    # A silent search failure is what made one run look like a hang, so the
+    # failure has to reach the caller's reporting path.
+    errors: list[str] = []
+    tool = WebSearchTool(error_sink=errors.append)
+
+    def boom(query: str, limit: int) -> list[dict[str, str]]:
+        raise RuntimeError("search failed after 2 attempts: timeout")
+
+    tool._search = boom  # type: ignore[method-assign]
+
+    output = tool.forward("anything")
+
+    assert output.startswith("ERROR:")
+    assert errors and "timeout" in errors[0]
+
+
+def test_timeout_and_retries_are_configurable() -> None:
+    tool = WebSearchTool(retries=0, timeout_s=5.0)
+    assert tool.retries == 0
+    assert tool.timeout_s == 5.0

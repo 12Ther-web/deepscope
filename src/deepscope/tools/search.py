@@ -73,14 +73,21 @@ class WebSearchTool(Tool):
         self,
         max_results: int = 5,
         sink: Sink | None = None,
-        retries: int = 2,
-        backoff_s: float = 1.5,
+        error_sink: Sink | None = None,
+        retries: int = 1,
+        backoff_s: float = 1.0,
+        timeout_s: float = 12.0,
     ) -> None:
         super().__init__()
         self.max_results = max(1, min(int(max_results), 10))
         self.sink = sink
+        # Search providers fail in bursts. Without an error sink the failure is
+        # invisible: the agent just gets no results and silently guesses URLs,
+        # which looks like a slow run instead of a broken one.
+        self.error_sink = error_sink
         self.retries = max(0, int(retries))
         self.backoff_s = backoff_s
+        self.timeout_s = timeout_s
 
     def _search(self, query: str, limit: int) -> list[Hit]:
         from ddgs import DDGS
@@ -88,13 +95,19 @@ class WebSearchTool(Tool):
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             try:
-                with DDGS() as client:
+                # An explicit timeout matters: the provider's default can hang
+                # for ~20s per attempt, which turns one flaky search into a
+                # minute of dead time before the agent even sees an error.
+                with DDGS(timeout=self.timeout_s) as client:
                     return _normalise(client.text(query, max_results=limit))
             except Exception as exc:  # noqa: BLE001 - provider raises many types
                 last_error = exc
                 if attempt < self.retries:
                     time.sleep(self.backoff_s * (attempt + 1))
-        raise RuntimeError(f"search failed after {self.retries + 1} attempts: {last_error}")
+        raise RuntimeError(
+            f"search failed after {self.retries + 1} attempts "
+            f"({self.timeout_s}s timeout each): {last_error}"
+        )
 
     def forward(self, query: str, max_results: int | None = None) -> str:
         """Run the search and format the hits for an agent to read."""
@@ -106,7 +119,10 @@ class WebSearchTool(Tool):
             hits = self._search(query.strip(), limit)
         except RuntimeError as exc:
             # Returned as text on purpose: a raised exception would abort the step.
-            return f"ERROR: {exc}"
+            message = f"ERROR: {exc}"
+            if self.error_sink is not None:
+                self.error_sink(message)
+            return message
 
         # Drop hits we would refuse to fetch anyway, so the agent never sees a
         # URL that later fails the SSRF guard.

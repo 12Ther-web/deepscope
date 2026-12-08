@@ -38,6 +38,11 @@ def test_parser_accepts_model_and_out() -> None:
     assert args.out == "r.md"
 
 
+def test_quiet_flag() -> None:
+    assert build_parser().parse_args(["q", "-q"]).quiet is True
+    assert build_parser().parse_args(["q"]).quiet is False
+
+
 def test_missing_credential_is_a_clean_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

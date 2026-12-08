@@ -13,6 +13,7 @@ model-generated Python, and this agent reads untrusted web pages.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from smolagents import LiteLLMModel, ToolCallingAgent
@@ -23,6 +24,8 @@ from deepscope.models import estimate_cost_cny
 from deepscope.planner import SubQuestionRecord
 from deepscope.tools import FetchUrlTool, WebSearchTool
 from deepscope.trace import TraceWriter
+
+Progress = Callable[[str], None]
 
 # How many sources one sub-question may contribute before we stop early.
 SOURCES_PER_SUBQUESTION = 3
@@ -100,6 +103,7 @@ def research_sub_question(
     settings: Settings,
     trace: TraceWriter,
     model: LiteLLMModel,
+    progress: Progress | None = None,
 ) -> ResearchResult:
     """Run the agent for one sub-question and fold what it read into ``store``."""
     candidates: dict[str, dict[str, str]] = {}
@@ -113,6 +117,13 @@ def research_sub_question(
         for hit in hits:
             candidates.setdefault(hit["url"], hit)
 
+    def on_search_error(message: str) -> None:
+        # A failed search used to be invisible: the agent got nothing, silently
+        # guessed a URL, and the run just looked slow.
+        trace.emit("search_error", sub_question=sub_question.id, error=message)
+        if progress is not None:
+            progress(f"search failed ({message[:90]})")
+
     def on_page(document: dict[str, str]) -> None:
         nonlocal fetches
         fetches += 1
@@ -124,8 +135,15 @@ def research_sub_question(
             added=added is not None,
             evidence_id=added.id if added else None,
         )
+        if progress is not None:
+            status = f"source [{added.id}]" if added else "duplicate"
+            progress(f"read {document['url'][:70]} -> {status}")
 
-    search_tool = WebSearchTool(max_results=SEARCH_RESULTS_PER_QUERY, sink=on_search)
+    search_tool = WebSearchTool(
+        max_results=SEARCH_RESULTS_PER_QUERY,
+        sink=on_search,
+        error_sink=on_search_error,
+    )
     fetch_tool = FetchUrlTool(
         max_bytes=settings.max_response_bytes,
         max_chars=settings.max_content_chars,

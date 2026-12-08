@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 from deepscope import __version__
 
@@ -45,6 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="also write the Markdown report to this path",
     )
     parser.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="suppress progress lines on stderr",
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version=f"deepscope {__version__}",
@@ -67,8 +74,21 @@ def main(argv: list[str] | None = None) -> int:
     from deepscope.pipeline import MissingCredentialError, run
 
     settings = Settings.from_env()
+
+    started = time.perf_counter()
+
+    def progress(message: str) -> None:
+        # flushed on purpose: a run takes minutes, and silence is
+        # indistinguishable from a hang.
+        print(f"[{time.perf_counter() - started:6.1f}s] {message}", file=sys.stderr, flush=True)
+
     try:
-        output = run(args.question, settings=settings, model_id=args.model)
+        output = run(
+            args.question,
+            settings=settings,
+            model_id=args.model,
+            progress=None if args.quiet else progress,
+        )
     except MissingCredentialError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         print("Hint: put the key in the dotenv file next to pyproject.toml.", file=sys.stderr)
